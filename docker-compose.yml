@@ -1,0 +1,119 @@
+# docker-compose.yml - stack de la SOLUCION (reto tecnico Java).
+# IMPORTANTE: el .env de la raiz define COMPOSE_PROJECT_NAME=graphify-reto-java para el
+# stack de desarrollo agentico (deploy/graphify/); para no mezclar proyectos, este stack
+# se opera con el compose dedicado de deploy/ que fija su propio proyecto:
+#   docker compose -f deploy/docker-compose.solucion.yml up -d --build
+# Este archivo raiz se mantiene como punto de entrada estandar del enunciado (F7) y es
+# equivalente; si se usa directamente, forzar el proyecto: docker compose -p reto-java-solucion up -d
+
+name: reto-java-solucion
+
+services:
+  postgres-clientes:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: db_clientes
+      POSTGRES_USER: reto
+      POSTGRES_PASSWORD: reto
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_clientes_data:/var/lib/postgresql/data
+      - ./deploy/sql/BaseDatos.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reto -d db_clientes"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-cuentas:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: db_cuentas
+      POSTGRES_USER: reto
+      POSTGRES_PASSWORD: reto
+    ports:
+      - "5435:5432"
+    volumes:
+      - pg_cuentas_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reto -d db_cuentas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  ms-clientes:
+    build:
+      context: .
+      dockerfile: ms-clientes/Dockerfile
+    environment:
+      DB_HOST: postgres-clientes
+      DB_PORT: 5432
+      DB_NAME: db_clientes
+      DB_USER: reto
+      DB_PASSWORD: reto
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres-clientes:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8081/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  ms-cuentas:
+    build:
+      context: .
+      dockerfile: ms-cuentas/Dockerfile
+    environment:
+      DB_HOST: postgres-cuentas
+      DB_PORT: 5432
+      DB_NAME: db_cuentas
+      DB_USER: reto
+      DB_PASSWORD: reto
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres-cuentas:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8082/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pg_clientes_data:
+  pg_cuentas_data:
